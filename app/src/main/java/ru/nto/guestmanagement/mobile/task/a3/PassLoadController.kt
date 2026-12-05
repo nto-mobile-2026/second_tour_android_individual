@@ -11,8 +11,11 @@ package ru.nto.guestmanagement.mobile.task.a3
 // программы, ни на сборку. Участнику-человеку эти элементы добавлять не нужно.
 
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import ru.nto.guestmanagement.mobile.data.PassRepository
 import ru.nto.guestmanagement.mobile.model.PassScreenState
 
@@ -21,17 +24,59 @@ class PassLoadController(
     private val repository: PassRepository,
     private val scope: CoroutineScope,
 ) {
-    val state: StateFlow<PassScreenState> = MutableStateFlow(PassScreenState.InitialLoading)
+    private val _state = MutableStateFlow<PassScreenState>(PassScreenState.InitialLoading)
+    val state: StateFlow<PassScreenState> = _state.asStateFlow()
+
+    private var started = false
+    private var loadJob: Job? = null
 
     fun start() {
-        // TODO A3
+        if (started) return
+        started = true
+        launchLoad()
     }
 
     fun refresh() {
-        // TODO A3
+        val current = _state.value
+        if (current !is PassScreenState.Content) return
+        if (isLoading()) return
+        _state.value = current.copy(isRefreshing = true)
+        launchLoad()
     }
 
     fun retry() {
-        // TODO A3
+        if (_state.value !is PassScreenState.InitialError) return
+        if (isLoading()) return
+        _state.value = PassScreenState.InitialLoading
+        launchLoad()
+    }
+
+    private fun isLoading(): Boolean = loadJob?.isActive == true
+
+    private fun launchLoad() {
+        loadJob = scope.launch {
+            val result = repository.load()
+            _state.value = result.fold(
+                onSuccess = { data ->
+                    PassScreenState.Content(data, isRefreshing = false, isOffline = false)
+                },
+                onFailure = { error ->
+                    handleLoadError(error)
+                },
+            )
+        }
+    }
+
+    private fun handleLoadError(error: Throwable): PassScreenState {
+        val current = _state.value
+        return if (current is PassScreenState.Content) {
+            current.copy(isRefreshing = false, isOffline = true)
+        } else {
+            PassScreenState.InitialError(error.message ?: DEFAULT_ERROR_MESSAGE)
+        }
+    }
+
+    private companion object {
+        const val DEFAULT_ERROR_MESSAGE = "Не удалось загрузить пропуск"
     }
 }
